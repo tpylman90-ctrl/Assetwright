@@ -519,7 +519,8 @@ class GeometryMesh(
                         }
                         hasAnyColors = true
                     } else {
-                        repeat(count) { vertexColors.add(0xff8eaebc.toInt()) }
+                        // glTF uses a neutral multiplier when a primitive has no COLOR_0.
+                        repeat(count) { vertexColors.add(0xffffffff.toInt()) }
                     }
                     if (decodedIndices != null || primitive.has("indices")) {
                         val indices = decodedIndices ?: accessor(primitive.getInt("indices"))

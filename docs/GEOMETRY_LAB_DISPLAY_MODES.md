@@ -2,7 +2,7 @@
 
 The same unmodified, imported GLB is used in both modes. Switch directly between them without reopening or changing the model. Orbit/zoom, source-part selection, isolation, and component diagnostics remain available in both.
 
-## Geometry Inspection (default)
+## Geometry Inspection
 
 - Neutral gray-blue clay shading with a depth-tested full-resolution GPU view
 - Source-part selection/highlight; hide all other parts using **Isolate selected**
@@ -12,6 +12,8 @@ The same unmodified, imported GLB is used in both modes. Switch directly between
 - GLB source is never edited, baked, or rewritten
 
 ## Material Preview
+
+Starting in v0.7.8, imports with materials or vertex colors open in Material Preview by default. A manual mode choice applies to subsequent imports during the current session. The preview reports when it falls back from a texture on the device and identifies files that contain vertex colors without texture maps.
 
 - glTF 2.0 PBR metallic/roughness pipeline **per actual GLB primitive material assignment**
 - BaseColorFactor and embedded PNG/JPEG/WebP base-color map (linear-space/sRGB-aware)

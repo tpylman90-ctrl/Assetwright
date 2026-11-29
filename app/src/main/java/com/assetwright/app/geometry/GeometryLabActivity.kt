@@ -51,6 +51,8 @@ class GeometryLabActivity : ComponentActivity() {
     private lateinit var materialButton:Button
     private lateinit var materialInfo:TextView
     private var materialMode=false
+    private var preferredMaterialMode: Boolean? = null
+    private val failedPreviewTextures = sortedSetOf<Int>()
     private lateinit var partPicker:Spinner
     private lateinit var partDetails:TextView
     private var reports:List<PartHealth> = emptyList()
@@ -150,10 +152,13 @@ class GeometryLabActivity : ComponentActivity() {
         content.addView(info)
         content.addView(label("FULL ASSEMBLY  •  select a component",true))
         wholeModel=ComponentModelView(this)
+        wholeModel.onTextureUnavailable = { mesh, index ->
+            if (model === mesh && failedPreviewTextures.add(index)) refreshMaterialInfo()
+        }
         content.addView(wholeModel,LinearLayout.LayoutParams(-1,(resources.displayMetrics.density*360).toInt()))
         val displayRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-        inspectionButton=button("Geometry Inspection"){setDisplayMode(false)}
-        materialButton=button("Material Preview"){setDisplayMode(true)}
+        inspectionButton=button("Geometry Inspection"){ chooseDisplayMode(false) }
+        materialButton=button("Material Preview"){ chooseDisplayMode(true) }
         displayRow.addView(inspectionButton,LinearLayout.LayoutParams(0,-2,1f))
         displayRow.addView(materialButton,LinearLayout.LayoutParams(0,-2,1f))
         content.addView(displayRow)
@@ -296,6 +301,11 @@ class GeometryLabActivity : ComponentActivity() {
         if(::wholeModel.isInitialized) wholeModel.onResume()
     }
 
+    private fun chooseDisplayMode(materials: Boolean) {
+        preferredMaterialMode = materials
+        setDisplayMode(materials)
+    }
+
     private fun setDisplayMode(materials:Boolean) {
         materialMode=materials
         if(::wholeModel.isInitialized)wholeModel.materialPreview=materials
@@ -319,9 +329,17 @@ class GeometryLabActivity : ComponentActivity() {
             val readable=data.textures.count{it.imageBytes!=null}
             val missing=data.textures.size-readable
             val status=if(missing>0)" • "+missing+" textures unsupported/unavailable" else ""
+            val previewFallback = if (failedPreviewTextures.isEmpty()) "" else
+                "\nTexture fallback on this device: " +
+                    failedPreviewTextures.joinToString { "#$it" }
+            val sourceDescription = when {
+                data.textures.isNotEmpty() -> "Embedded GLB materials under studio lighting."
+                m.importedVertexColors != null -> "This GLB uses vertex colors and has no texture maps."
+                else -> "This GLB has no texture maps or vertex colors."
+            }
             "Material Preview • "+data.materials.size+" materials • "+readable+"/"+
                 data.textures.size+" embedded textures"+status+"\n"+
-                "GLB base-color, metallic/roughness and emissive factors; studio light approximation."+
+                sourceDescription + previewFallback +
                 (if(data.warnings.isNotEmpty())"\n"+data.warnings.take(2).joinToString(" • ") else "")
         }
     }
@@ -431,7 +449,9 @@ class GeometryLabActivity : ComponentActivity() {
                         selectedPart=-1
                         wholeModel.mesh=parsed
                         wholeModel.isolate=false
-                        refreshMaterialInfo()
+                        failedPreviewTextures.clear()
+                        setDisplayMode(preferredMaterialMode ?:
+                            (parsed.surfaceAssets.materials.isNotEmpty() || parsed.importedVertexColors != null))
                         refreshPartPicker()
                     }
                     updateSummary();drawing.invalidate()

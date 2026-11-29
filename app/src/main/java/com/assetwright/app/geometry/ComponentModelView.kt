@@ -2,7 +2,6 @@ package com.assetwright.app.geometry
 
 import android.content.Context
 import android.graphics.BitmapFactory
-import android.opengl.GLUtils
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -31,6 +30,7 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
     @Volatile private var pendingPick: Pair<Int, Int>? = null
     private val gpu = FullModelRenderer()
     var onSelected: ((Int) -> Unit)? = null
+    var onTextureUnavailable: ((GeometryMesh, Int) -> Unit)? = null
     /** False = topology-friendly gray-blue clay. True = actual GLB PBR material factors/textures. */
     @Volatile private var pbrEnabled=false
     var materialPreview:Boolean
@@ -152,6 +152,7 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
         private var locAlphaCutoff = -1
         private val textureHandles=HashMap<Pair<Int,Boolean>,Int>()
         private var gpuImageBytes=0L
+        private val failedTextures = mutableSetOf<Pair<Int, Boolean>>()
         private val maxImageBytes=96L*1024*1024
         private var maxTextureDimension=2048
 
@@ -352,6 +353,7 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
             GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE,maxTex,0)
             maxTextureDimension=min(2048,maxTex[0].coerceAtLeast(512))
             textureHandles.clear()
+            failedTextures.clear()
             gpuImageBytes=0L
             // A GL context can be replaced after app pause/resume.
             loaded = null
@@ -405,6 +407,7 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
                 textureHandles.clear()
                 gpuImageBytes=0L
             }
+            failedTextures.clear()
             loaded = m
             vbo = 0
             vao = 0
@@ -526,12 +529,28 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
             try{
                 // Color/emissive maps are sRGB and sampled into linear space;
                 // metallic-roughness maps remain linear, per glTF 2.0.
-                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D,0,
-                    if(srgb)GLES30.GL_SRGB8_ALPHA8 else GLES30.GL_RGBA8,bitmap,0)
+                val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
+                bitmap.copyPixelsToBuffer(pixels)
+                pixels.rewind()
+                val rowPixels = bitmap.rowBytes / 4
+                GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, rowPixels)
+                try {
+                    GLES30.glTexImage2D(
+                        GLES30.GL_TEXTURE_2D, 0,
+                        if (srgb) GLES30.GL_SRGB8_ALPHA8 else GLES30.GL_RGBA8,
+                        bitmap.width, bitmap.height, 0, GLES30.GL_RGBA,
+                        GLES30.GL_UNSIGNED_BYTE, pixels
+                    )
+                } finally {
+                    GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
+                }
                 if(mipmap)GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
                 val err=GLES30.glGetError()
                 if(err!=GLES30.GL_NO_ERROR)throw IllegalStateException("Texture upload error $err")
             }catch(_:Exception){
+                GLES30.glDeleteTextures(1,handles,0)
+                return false
+            }catch(_:OutOfMemoryError){
                 GLES30.glDeleteTextures(1,handles,0)
                 return false
             }finally{bitmap.recycle()}
@@ -578,7 +597,11 @@ class ComponentModelView(context: Context) : GLSurfaceView(context) {
             for(slot in 0..3) {
                 val (index,srgb,uvSet)=specs[slot]
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0+slot)
-                val bound=texture(m,index,srgb)
+                val key = index to srgb
+                val bound = index >= 0 && key !in failedTextures && texture(m, index, srgb)
+                if (index >= 0 && !bound && failedTextures.add(key)) {
+                    post { onTextureUnavailable?.invoke(m, index) }
+                }
                 GLES30.glUniform1i(
                     GLES30.glGetUniformLocation(program,enabledNames[slot]),
                     if(bound)1 else 0)
